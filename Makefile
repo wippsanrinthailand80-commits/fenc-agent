@@ -59,6 +59,7 @@ DESTDIR ?=
 install: build
 	@mkdir -p $(DESTDIR)$(PREFIX)/bin
 	./build/host-go install $(DESTDIR)$(PREFIX)/bin
+	@if [ -f scripts/ready.sh ] && [ "$${FENC_INSTALL_QUIET:-0}" != "1" ]; then sh scripts/ready.sh "$(DESTDIR)$(PREFIX)/bin/fenc"; fi
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/fenc

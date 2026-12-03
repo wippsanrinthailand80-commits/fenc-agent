@@ -48,7 +48,11 @@ make install                      # -> ~/.local/bin/fenc
 PREFIX=/usr/local make install    # system-wide
 ```
 
-Add `~/.local/bin` to your `PATH` if it is not already there.
+Add `~/.local/bin` to your `PATH` if it is not already there. The installer
+prints a compact step-by-step UI (source → toolchain → build → install →
+verify) and ends with an **access prompt** showing `fenc`, `fenc run "…"`, and
+`fenc local list`; on a terminal it can launch the agent immediately. Set
+`FENC_NO_LAUNCH=1` to skip that prompt in CI.
 
 ## Usage
 
