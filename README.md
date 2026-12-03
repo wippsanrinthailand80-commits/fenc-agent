@@ -86,9 +86,17 @@ Slash commands (OpenCode-style essentials):
 - Work: `/run <prompt>`, `/search <regex>`, `/exec <cmd>`, `/stream <cmd>`, `/patch <file> [diff-file]`
 - State: `/status`, `/history`, `/root [dir]`, `/model [id]`, `/yes on|off`, `/clear`, `/version`, `/exit`
 
-Sessions persist at `<root>/.fenc/sessions/<id>.json`. `/undo`/`/redo` revert
-conversation turns only — **file edits are not reverted**. `/btw` uses the
-session as context but never writes to it. Nine starting tools are ready: `search_symbol`, `apply_patch`, `exec_cmd`,
+Sessions persist at `<root>/.fenc/sessions/<id>.json`. Before and after each
+turn FenC captures a **workspace snapshot** (text files, excluding `.git`,
+`.fenc`, `target`, `build`, `node_modules`); `/undo`/`/redo` restore both files
+and conversation turns. Files created after a snapshot are removed on undo, so
+review the printed file count. `/btw` uses the session as context but never
+writes to it.
+
+**Attachments & multi-line:** type `@path/to/file` (optionally
+`@path#L20-45`) in a prompt to inject that file (or line range) into the
+context; tokens that do not resolve to a workspace file are left as text.
+Enter submits; **Ctrl+J**, **Shift+Enter**, or **Alt+Enter** insert a newline. Nine starting tools are ready: `search_symbol`, `apply_patch`, `exec_cmd`,
 `update_todos`, `read_file`, `write_file`, `list_files`, `web_fetch`,
 `load_skill`. The agent maintains an **AI todo list** with
 `update_todos`; view it with `/todos` (persisted at `<root>/.fenc/todos.json`). Use `↑/↓` for history,

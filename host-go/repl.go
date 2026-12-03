@@ -65,8 +65,10 @@ type ttyLines struct {
 }
 
 // ReadLine is a small raw-mode line editor: ↑/↓ history, ←/→ cursor,
-// Home/End, Backspace, Ctrl+C interrupt, Ctrl+D EOF. Terminal is restored
-// before returning so confirmation prompts and subprocesses behave normally.
+// Home/End, Backspace, Ctrl+C interrupt, Ctrl+D EOF. Enter submits;
+// Ctrl+J, Shift+Enter, or Alt+Enter insert a newline (multi-line prompts).
+// Terminal is restored before returning so confirmations and subprocesses
+// behave normally.
 func (t *ttyLines) ReadLine(prompt string) (string, error) {
 	if !term.IsTerminal(t.fd) {
 		return (&bufioLines{r: bufio.NewReader(os.Stdin), out: t.out}).ReadLine(prompt)
@@ -82,8 +84,14 @@ func (t *ttyLines) ReadLine(prompt string) (string, error) {
 	histIdx := len(*t.history) // one past last
 	saved := ""
 
+	drawn := 1
 	redraw := func() {
-		fmt.Fprintf(t.out, "\r%s%s%s\x1b[K", prompt, string(line), reset)
+		text := prompt + string(line)
+		if drawn > 1 {
+			fmt.Fprintf(t.out, "\x1b[%dA", drawn-1)
+		}
+		fmt.Fprint(t.out, "\r\x1b[J"+text+reset)
+		drawn = strings.Count(text, "\n") + 1
 		if back := len(line) - pos; back > 0 {
 			fmt.Fprintf(t.out, "\x1b[%dD", back)
 		}
@@ -98,7 +106,14 @@ func (t *ttyLines) ReadLine(prompt string) (string, error) {
 			return "", io.EOF
 		}
 		switch b := buf[0]; {
-		case b == '\r' || b == '\n':
+		case b == '\n': // Ctrl+J inserts a newline
+			line = append(line, 0)
+			copy(line[pos+1:], line[pos:])
+			line[pos] = '\n'
+			pos++
+			redraw()
+
+		case b == '\r': // Enter submits
 			fmt.Fprintln(t.out)
 			val := strings.TrimSpace(string(line))
 			if val != "" {
@@ -127,6 +142,14 @@ func (t *ttyLines) ReadLine(prompt string) (string, error) {
 		case b == 0x1b: // escape sequence
 			seq := make([]byte, 2)
 			if _, err := io.ReadFull(os.Stdin, seq); err != nil {
+				continue
+			}
+			if seq[0] == '\r' || seq[0] == '\n' { // Shift/Alt+Enter -> newline
+				line = append(line, 0)
+				copy(line[pos+1:], line[pos:])
+				line[pos] = '\n'
+				pos++
+				redraw()
 				continue
 			}
 			if seq[0] != '[' {
@@ -185,6 +208,12 @@ func (t *ttyLines) ReadLine(prompt string) (string, error) {
 	}
 }
 
+type turnState struct {
+	messages []Message
+	before   *WorkState
+	after    *WorkState
+}
+
 type repl struct {
 	out, errOut  io.Writer
 	lines        lineSource
@@ -199,8 +228,8 @@ type repl struct {
 	session      *Session
 	agentRole    string
 	system       string
-	undoStack    [][]Message
-	redoStack    [][]Message
+	undoStack    []turnState
+	redoStack    []turnState
 	skills       []Skill
 	activeSkills []string
 }
@@ -341,24 +370,38 @@ func (r *repl) handle(line string) int {
 			fmt.Fprintln(r.out, dim+"(nothing to undo)"+reset)
 			break
 		}
-		r.redoStack = append(r.redoStack, append([]Message{}, r.session.Messages...))
+		current := turnState{messages: append([]Message{}, r.session.Messages...), after: captureWorkOrNil(r.root)}
+		current.before = current.after // best-effort fallback if no prior snapshot
+		r.redoStack = append(r.redoStack, current)
 		prev := r.undoStack[len(r.undoStack)-1]
 		r.undoStack = r.undoStack[:len(r.undoStack)-1]
-		r.session.Messages = prev
+		count, err := restoreWork(r.root, prev.before)
+		r.session.Messages = prev.messages
 		_ = r.sessions.Save(r.session)
-		fmt.Fprintln(r.out, amber+"undone"+reset, dim+"(conversation only — file edits are not reverted)"+reset)
+		if err != nil {
+			fmt.Fprintln(r.errOut, red+"undo warning:"+reset, err)
+		} else {
+			fmt.Fprintf(r.out, "%sundone%s  %s%d%s file(s) restored, %d conversation turn(s) reverted\n", amber, reset, green, count, reset, len(prev.messages)/2)
+		}
 
 	case "redo":
 		if len(r.redoStack) == 0 {
 			fmt.Fprintln(r.out, dim+"(nothing to redo)"+reset)
 			break
 		}
-		r.undoStack = append(r.undoStack, append([]Message{}, r.session.Messages...))
+		r.undoStack = append(r.undoStack, turnState{
+			messages: append([]Message{}, r.session.Messages...), before: captureWorkOrNil(r.root),
+		})
 		next := r.redoStack[len(r.redoStack)-1]
 		r.redoStack = r.redoStack[:len(r.redoStack)-1]
-		r.session.Messages = next
+		count, err := restoreWork(r.root, next.after)
+		r.session.Messages = next.messages
 		_ = r.sessions.Save(r.session)
-		fmt.Fprintln(r.out, green+"redone"+reset)
+		if err != nil {
+			fmt.Fprintln(r.errOut, red+"redo warning:"+reset, err)
+		} else {
+			fmt.Fprintf(r.out, "%sredone%s  %s%d%s file(s) restored\n", green, reset, green, count, reset)
+		}
 
 	case "editor":
 		editor := os.Getenv("VISUAL")
@@ -801,8 +844,13 @@ func (r *repl) chat(prompt string) int {
 		fmt.Fprintln(r.errOut, red+"error:"+reset, "LLM not configured — set FENC_LLM_BASE_URL + FENC_LLM_API_KEY")
 		return 1
 	}
-	r.undoStack = append(r.undoStack, append([]Message{}, r.session.Messages...))
+	before := captureWorkOrNil(r.root)
+	r.undoStack = append(r.undoStack, turnState{messages: append([]Message{}, r.session.Messages...), before: before})
 	r.redoStack = nil
+	effective, attached := expandAttachments(r.root, prompt)
+	if len(attached) > 0 {
+		fmt.Fprintf(r.out, "%sattached%s  %s\n", cyan, reset, strings.Join(attached, ", "))
+	}
 	ag := &Agent{
 		LLM:          r.llm,
 		Root:         r.root,
@@ -818,12 +866,15 @@ func (r *repl) chat(prompt string) int {
 			fmt.Fprintf(r.out, "\n%s→%s %s\n", dim, reset, step)
 		},
 	}
-	answer, err := ag.Run(context.Background(), prompt)
+	answer, err := ag.Run(context.Background(), effective)
 	if err != nil {
 		fmt.Fprintln(r.errOut, red+"error:"+reset, err)
 		return 1
 	}
 	fmt.Fprintln(r.out)
+	if n := len(r.undoStack); n > 0 {
+		r.undoStack[n-1].after = captureWorkOrNil(r.root)
+	}
 	fmt.Fprintf(r.out, "%s%s%s\n", bold, answer, reset)
 	r.session.Messages = append(r.session.Messages,
 		Message{Role: "user", Content: prompt},
@@ -855,7 +906,8 @@ func (r *repl) printHelp() {
   /new                start a new session
   /sessions           list saved sessions
   /resume <id>        resume a session
-  /undo /redo         revert/restore the last conversation turn (not file edits)
+  /undo /redo         revert/restore files AND the last conversation turn
+  @file               attach a file to a prompt (@src/a.go#20-45 for a range)
   /export [path]      export the current session as JSON
   /btw <question>     side question using session context (not saved)
   /editor [text]      edit a prompt in $VISUAL/$EDITOR and send it
@@ -882,7 +934,8 @@ func (r *repl) printHelp() {
   /version            version
   /exit               leave the shell
 
-  ↑/↓ history   ←/→ cursor   Ctrl+C cancel   Ctrl+D exit
+  ↑/↓ history   ←/→ cursor   Enter send
+  Ctrl+J / Shift+Enter newline   @path attach   Ctrl+C cancel   Ctrl+D exit
 `)
 }
 
