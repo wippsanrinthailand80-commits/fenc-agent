@@ -1,0 +1,68 @@
+// FenC v0.1 — Agent C ABI
+// Single source of truth for cross-language bindings.
+// `fenc-gen` turns this file into generated/fenc_agent.h + FFI glue.
+// DO NOT hand-edit generated output; re-run `make gen`.
+
+module agent;
+
+// ---- Core buffer types (length-prefixed; NO null termination) ----
+
+struct fenc_str {
+    ptr: *const u8,
+    len: usize,
+}
+
+struct fenc_bytes {
+    ptr: *const u8,
+    len: usize,
+}
+
+// ---- Code Intelligence & Patch Engine (provided by engine-rust) ----
+
+struct PatchResult {
+    status: i32,          // 0 = applied, negative = error code
+    diff_preview: fenc_str,
+    error_message: fenc_str,
+}
+
+@provider("rust")
+interface CodeEngine {
+    // Fast, ignore-aware symbol/text search. Results written to out_results.
+    fn search_symbol(root: fenc_str, query: fenc_str, out_results: *mut fenc_str) -> i32;
+
+    // Apply a unified diff with context validation before writing.
+    // Returns 0 on success, negative on error; details via out_result.
+    fn apply_patch(root: fenc_str, file_path: fenc_str, patch: fenc_str, out_result: *mut PatchResult) -> i32;
+
+    // Callee-frees memory allocated by the provider.
+    fn free_str(s: fenc_str) -> void;
+    fn free_patch_result(result: *mut PatchResult) -> void;
+}
+
+// ---- Sandbox & Process Runner (provided by sandbox-zig) ----
+
+struct CmdOutput {
+    exit_code: i32,
+    timed_out: i32,       // bool as 0/1 for C ABI stability
+    stdout: fenc_str,
+    stderr: fenc_str,
+}
+
+@provider("zig")
+interface SandboxRunner {
+    // Run `cmd` in `work_dir` with strict `timeout_ms`; output via out_cmd.
+    // Returns 0 on success, negative on error. Kills hung children on timeout.
+    fn exec_cmd(work_dir: fenc_str, cmd: fenc_str, timeout_ms: u64, out_cmd: *mut CmdOutput) -> i32;
+
+    // Callee-frees memory allocated by the provider.
+    fn free_cmd_output(out: *mut CmdOutput) -> void;
+}
+
+// ---- v0.2: real-time streaming callback (function pointer in FenC) ----
+// `fenc_line_cb` receives each stdout line (length-prefixed, no NUL) as it
+// arrives; `user_data` is an opaque pointer handed back unchanged.
+@provider("zig")
+interface SandboxStream {
+    // Like SandboxRunner_exec_cmd, but streams stdout line-by-line via `on_line`.
+    fn exec_cmd_stream(work_dir: fenc_str, cmd: fenc_str, timeout_ms: u64, user_data: *mut void, on_line: fenc_line_cb, out_cmd: *mut CmdOutput) -> i32;
+}
