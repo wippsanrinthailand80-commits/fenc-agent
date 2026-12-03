@@ -156,10 +156,12 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 		}
 		llm.OnDelta = func(tok string) { fmt.Fprint(out, tok) }
 		ag := &Agent{
-			LLM:     llm,
-			Root:    root,
-			WorkDir: root,
-			Confirm: confirmConfirm,
+			LLM:        llm,
+			Root:       root,
+			WorkDir:    root,
+			Confirm:    confirmConfirm,
+			LocalTools: true,
+			Skills:     loadSkills(root),
 		}
 		answer, err := ag.Run(context.Background(), strings.Join(args[1:], " "))
 		if err != nil {

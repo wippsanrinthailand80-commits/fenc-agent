@@ -88,11 +88,36 @@ Slash commands (OpenCode-style essentials):
 
 Sessions persist at `<root>/.fenc/sessions/<id>.json`. `/undo`/`/redo` revert
 conversation turns only — **file edits are not reverted**. `/btw` uses the
-session as context but never writes to it. Four starting tools are ready: `search_symbol`, `apply_patch`,
-`exec_cmd`, `update_todos`. The agent maintains an **AI todo list** with
+session as context but never writes to it. Nine starting tools are ready: `search_symbol`, `apply_patch`, `exec_cmd`,
+`update_todos`, `read_file`, `write_file`, `list_files`, `web_fetch`,
+`load_skill`. The agent maintains an **AI todo list** with
 `update_todos`; view it with `/todos` (persisted at `<root>/.fenc/todos.json`). Use `↑/↓` for history,
 `←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
 `Allow tool(args)? [y/N]` inline; `/yes on` skips that prompt.
+
+### Starting tools & skills
+
+| Tool | Backing | Confirm |
+|---|---|---|
+| `search_symbol` | Rust `CodeEngine` | no |
+| `apply_patch` | Rust `CodeEngine` | yes |
+| `exec_cmd` | Zig `SandboxRunner` | yes |
+| `update_todos` | AI todo store | no |
+| `read_file` / `write_file` / `list_files` / `web_fetch` | Go local tools (paths confined to `FENC_ROOT`) | `write_file` yes |
+| `load_skill` | Skill registry | no |
+
+Four built-in skills ship with the shell: `code-review`, `explain`, `test`, `git`.
+Use `/skills` to list and `/skill <name>` to toggle one into the system prompt;
+the agent can also fetch any skill body with `load_skill`. Add your own at
+`<root>/.fenc/skills/<name>/SKILL.md`:
+
+```markdown
+---
+name: my-skill
+description: What it is for
+---
+Step-by-step instructions for the agent.
+```
 
 ### Environment variables
 

@@ -55,6 +55,8 @@ func TestREPLLoopCommands(t *testing.T) {
 		"/sessions",
 		"/undo",
 		"/redo",
+		"/skills",
+		"/skill code-review",
 		"/agent review",
 		"/agent",
 		"/mcps",
@@ -71,11 +73,12 @@ func TestREPLLoopCommands(t *testing.T) {
 	r.todos = NewTodoStore(".")
 	r.sessions = NewSessionStore(".")
 	r.session = r.sessions.Create(".")
+	r.skills = loadSkills(".")
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d err=%s", code, errOut.String())
 	}
 	s := out.String()
-	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/provider", "/models", "/new", "/sessions", "/agent", "/mcps", "/reload", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "openai", "anthropic", "gemini", "review", "MCP", "new session", "bye"} {
+	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/provider", "/models", "/new", "/sessions", "/skills", "/skill", "code-review", "builtin", "/agent", "/mcps", "/reload", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "openai", "anthropic", "gemini", "review", "MCP", "new session", "bye"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in output:\n%s", want, s)
 		}
@@ -119,6 +122,7 @@ func TestREPLSearchAndChatWithoutLLM(t *testing.T) {
 	r.todos = NewTodoStore(tmp)
 	r.sessions = NewSessionStore(tmp)
 	r.session = r.sessions.Create(tmp)
+	r.skills = loadSkills(tmp)
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d", code)
 	}

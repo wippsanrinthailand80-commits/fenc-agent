@@ -19,17 +19,20 @@ type Confirmer func(tool string, argsJSON string) bool
 
 // Agent is the ReAct tool-calling orchestrator.
 type Agent struct {
-	LLM        Chatter
-	Root       string       // workspace root for CodeEngine + SandboxRunner
-	MaxIter    int          // ReAct loop cap
-	Confirm    Confirmer    // required for apply_patch / exec_cmd
-	OnToken    func(string) // streamed LLM tokens
-	OnStep     func(string) // human-readable trace
-	WorkDir    string       // sandbox working dir for exec_cmd (defaults to Root)
-	CmdTimeout uint64       // exec_cmd timeout ms (default 30s)
-	Todos      *TodoStore   // AI todo list exposed as the `update_todos` tool
-	History    []Message    // prior conversation turns (session continuity)
-	System     string       // optional system prompt override (agent role)
+	LLM          Chatter
+	Root         string       // workspace root for CodeEngine + SandboxRunner
+	MaxIter      int          // ReAct loop cap
+	Confirm      Confirmer    // required for apply_patch / exec_cmd
+	OnToken      func(string) // streamed LLM tokens
+	OnStep       func(string) // human-readable trace
+	WorkDir      string       // sandbox working dir for exec_cmd (defaults to Root)
+	CmdTimeout   uint64       // exec_cmd timeout ms (default 30s)
+	Todos        *TodoStore   // AI todo list exposed as the `update_todos` tool
+	History      []Message    // prior conversation turns (session continuity)
+	System       string       // optional system prompt override (agent role)
+	LocalTools   bool         // offer read_file/write_file/list_files/web_fetch
+	Skills       []Skill      // available skills (load_skill tool + descriptors)
+	ActiveSkills []string     // skill bodies injected at startup
 }
 
 // FenC tool schemas exposed to the LLM.
@@ -83,7 +86,9 @@ func fencTools() []Tool {
 }
 
 // risky tools require confirmation (FenC v0.1 safety rule).
-func isRisky(tool string) bool { return tool == "apply_patch" || tool == "exec_cmd" }
+func isRisky(tool string) bool {
+	return tool == "apply_patch" || tool == "exec_cmd" || tool == "write_file"
+}
 
 // Run executes the ReAct loop: prompt -> (stream) -> tool_calls -> tool results
 // -> ... until the model answers with no tool calls. Returns final content.
@@ -110,13 +115,27 @@ func (a *Agent) Run(ctx context.Context, userPrompt string) (string, error) {
 	if sys == "" {
 		sys = systemPrompt()
 	}
+	if len(a.Skills) > 0 {
+		sys += skillDescriptors(a.Skills)
+		for _, name := range a.ActiveSkills {
+			if sk, ok := findSkill(a.Skills, name); ok {
+				sys += "\n\n## Skill: " + sk.Name + "\n" + sk.Body
+			}
+		}
+	}
 	messages := []Message{{Role: "system", Content: sys}}
 	messages = append(messages, append([]Message{}, a.History...)...)
 	messages = append(messages, Message{Role: "user", Content: userPrompt})
 
 	tools := fencTools()
+	if a.LocalTools {
+		tools = append(tools, startingTools()...)
+	}
 	if a.Todos != nil {
 		tools = append(tools, todoTool())
+	}
+	if len(a.Skills) > 0 {
+		tools = append(tools, skillTool(a.Skills))
 	}
 
 	for iter := 0; iter < maxIter; iter++ {
@@ -156,7 +175,26 @@ func (a *Agent) dispatchTool(ctx context.Context, tc ToolCall, workDir string, t
 		return "error: action not confirmed by user; aborted (nothing was executed)"
 	}
 
+	if a.LocalTools {
+		switch name {
+		case "read_file", "write_file", "list_files", "web_fetch":
+			return dispatchLocalTool(a.Root, name, argsJSON)
+		}
+	}
+
 	switch name {
+	case "load_skill":
+		var args struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return "error: invalid arguments: " + err.Error()
+		}
+		if sk, ok := findSkill(a.Skills, args.Name); ok {
+			return "## " + sk.Name + "\n" + sk.Body
+		}
+		return "error: unknown skill: " + args.Name + " (use /skills to list)"
+
 	case "search_symbol":
 		var args struct {
 			Query string `json:"query"`

@@ -186,21 +186,23 @@ func (t *ttyLines) ReadLine(prompt string) (string, error) {
 }
 
 type repl struct {
-	out, errOut io.Writer
-	lines       lineSource
-	root        string
-	model       string
-	provider    string
-	yes         bool
-	history     []string
-	llm         *LLMClient
-	todos       *TodoStore
-	sessions    *SessionStore
-	session     *Session
-	agentRole   string
-	system      string
-	undoStack   [][]Message
-	redoStack   [][]Message
+	out, errOut  io.Writer
+	lines        lineSource
+	root         string
+	model        string
+	provider     string
+	yes          bool
+	history      []string
+	llm          *LLMClient
+	todos        *TodoStore
+	sessions     *SessionStore
+	session      *Session
+	agentRole    string
+	system       string
+	undoStack    [][]Message
+	redoStack    [][]Message
+	skills       []Skill
+	activeSkills []string
 }
 
 func newREPL(out, errOut io.Writer, in *os.File) *repl {
@@ -210,6 +212,7 @@ func newREPL(out, errOut io.Writer, in *os.File) *repl {
 	r.session = r.sessions.Create(r.root)
 	r.agentRole = "build"
 	r.provider = detectProvider().Name
+	r.skills = loadSkills(r.root)
 	fd := int(in.Fd())
 	if term.IsTerminal(fd) {
 		r.lines = &ttyLines{out: out, fd: fd, history: &r.history}
@@ -240,7 +243,7 @@ func (r *repl) rule() {
 func (r *repl) loop() int {
 	fmt.Fprintf(r.out, "%sfenc %s%s  %s·%s %s  %s·%s %s/%s%s\n",
 		bold, version, reset, dim, reset, r.root, dim, reset, r.provider, r.model, reset)
-	fmt.Fprintf(r.out, "%sPlain text runs the agent.  %d tools ready — /tools, /todos, /help.  Ctrl+C cancels.%s\n", dim, 4, reset)
+	fmt.Fprintf(r.out, "%sPlain text runs the agent.  %d tools + %d skills ready — /tools, /skills, /help.  Ctrl+C cancels.%s\n", dim, 9, len(r.skills), reset)
 	r.rule()
 
 	for {
@@ -465,7 +468,10 @@ func (r *repl) handle(line string) int {
 			r.sessions = NewSessionStore(r.root)
 			r.session = r.sessions.Create(r.root)
 			r.undoStack, r.redoStack = nil, nil
+			r.skills = loadSkills(r.root)
+			r.activeSkills = nil
 			r.provider = detectProvider().Name
+			r.skills = loadSkills(r.root)
 			fmt.Fprintf(r.out, "%sroot%s  %s%s%s\n", dim, reset, green, r.root, reset)
 		}
 
@@ -564,7 +570,9 @@ func (r *repl) handle(line string) int {
 	case "tools":
 		fmt.Fprintf(r.out, "%stool%s        %sconfirmation%s\n", dim, dim, dim, reset)
 		for _, row := range [][2]string{
-			{"search_symbol", "no"}, {"apply_patch", "yes"}, {"exec_cmd", "yes"}, {"update_todos", "no"},
+			{"search_symbol", "no"}, {"apply_patch", "yes"}, {"exec_cmd", "yes"},
+			{"update_todos", "no"}, {"read_file", "no"}, {"write_file", "yes"},
+			{"list_files", "no"}, {"web_fetch", "no"}, {"load_skill", "no"},
 		} {
 			c := cyan
 			if row[1] == "yes" {
@@ -572,7 +580,54 @@ func (r *repl) handle(line string) int {
 			}
 			fmt.Fprintf(r.out, "%s%-14s%s  %s%s%s\n", c, row[0], reset, c, row[1], reset)
 		}
-		fmt.Fprintln(r.out, dim+"(MCP client tools available in host-go/mcp.go)"+reset)
+		fmt.Fprintln(r.out, dim+"(MCP tools available via fenc mcp / host-go/mcp.go)"+reset)
+
+	case "skills":
+		if len(r.skills) == 0 {
+			fmt.Fprintln(r.out, dim+"(no skills)"+reset)
+			break
+		}
+		for _, sk := range r.skills {
+			mark := " "
+			for _, active := range r.activeSkills {
+				if active == sk.Name {
+					mark = amber + "❯" + reset
+				}
+			}
+			origin := dim + "user" + reset
+			if sk.Builtin {
+				origin = dim + "builtin" + reset
+			}
+			fmt.Fprintf(r.out, "  %s %-14s %-9s %s\n", mark, sk.Name, origin, sk.Description)
+		}
+		fmt.Fprintln(r.out, dim+"Add your own: <root>/.fenc/skills/<name>/SKILL.md"+reset)
+
+	case "skill":
+		if arg == "" {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "usage: /skill <name>  (toggle active)")
+			break
+		}
+		sk, ok := findSkill(r.skills, arg)
+		if !ok {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown skill:", arg, "— /skills lists them")
+			break
+		}
+		wasActive := false
+		kept := make([]string, 0, len(r.activeSkills))
+		for _, n := range r.activeSkills {
+			if n == arg {
+				wasActive = true
+			} else {
+				kept = append(kept, n)
+			}
+		}
+		if wasActive {
+			r.activeSkills = kept
+			fmt.Fprintf(r.out, "%sdeactivated%s  %s\n", dim, reset, sk.Name)
+		} else {
+			r.activeSkills = append(kept, sk.Name)
+			fmt.Fprintf(r.out, "%sactivated%s  %s  %s\n", green, reset, sk.Name, sk.Description)
+		}
 
 	case "status":
 		confirm := "on"
@@ -676,13 +731,16 @@ func (r *repl) chat(prompt string) int {
 	r.undoStack = append(r.undoStack, append([]Message{}, r.session.Messages...))
 	r.redoStack = nil
 	ag := &Agent{
-		LLM:     r.llm,
-		Root:    r.root,
-		WorkDir: r.root,
-		Confirm: r.confirm,
-		Todos:   r.todos,
-		History: r.session.Messages,
-		System:  r.system,
+		LLM:          r.llm,
+		Root:         r.root,
+		WorkDir:      r.root,
+		Confirm:      r.confirm,
+		Todos:        r.todos,
+		History:      r.session.Messages,
+		System:       r.system,
+		LocalTools:   true,
+		Skills:       r.skills,
+		ActiveSkills: r.activeSkills,
 		OnStep: func(step string) {
 			fmt.Fprintf(r.out, "\n%s→%s %s\n", dim, reset, step)
 		},
@@ -733,6 +791,8 @@ func (r *repl) printHelp() {
   /mcps               show MCP client + server
   /todos              show AI todo list (<root>/.fenc/todos.json)
   /tools              show starting tools + confirmation policy
+  /skills             list skills (built-in + .fenc/skills/*/SKILL.md)
+  /skill <name>       toggle a skill into the system prompt
   /status             root, model, confirmation, tool/todo counts
   /history            command history
   /search <regex>     ignore-aware code search (Rust)
