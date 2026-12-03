@@ -187,6 +187,27 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 		}
 		return 0
 
+	case "web":
+		port := 8080
+		if v := os.Getenv("FENC_WEB_PORT"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				port = n
+			}
+		}
+		if len(args) > 1 {
+			if n, err := strconv.Atoi(args[1]); err == nil {
+				port = n
+			} else {
+				fmt.Fprintln(errOut, "error: invalid port")
+				return 2
+			}
+		}
+		if err := ServeWeb(port, root); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return 1
+		}
+		return 0
+
 	case "local":
 		if len(args) < 2 || args[1] == "list" {
 			fmt.Fprint(out, localStatus(context.Background(), root))
@@ -292,6 +313,7 @@ func usage(w io.Writer) {
 
 Usage:
   fenc                           interactive shell (prompts, history, slash commands)
+  fenc web [port]                browser UI (http://127.0.0.1:8080)
   fenc search <regex>            ignore-aware symbol/text search (Rust)
   fenc exec <cmd> [timeout_ms]   sandboxed shell command (Zig)
   fenc stream <cmd> [timeout_ms] stream stdout line-by-line in real time

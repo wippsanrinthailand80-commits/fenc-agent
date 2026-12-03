@@ -107,6 +107,20 @@ Enter submits; **Ctrl+J**, **Shift+Enter**, or **Alt+Enter** insert a newline. N
 `←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
 `Allow tool(args)? [y/N]` inline; `/yes on` skips that prompt.
 
+### Web UI
+
+```sh
+fenc web            # http://127.0.0.1:8080  (FENC_WEB_PORT or: fenc web 3000)
+```
+
+A zero-dependency browser UI: chat with streamed tokens, tool-call steps,
+session list, provider/model selectors, tools + skills rail, and an
+`allow risky` switch (risky tools are blocked and reported inline when off).
+It talks to the same Agent, sessions, tools, skills, and local-AI stack as the
+CLI via a small JSON/SSE API (`/api/status`, `/api/sessions`, `/api/session`,
+`/api/models`, `/api/model`, `/api/chat`). Enter sends, Shift+Enter inserts a
+newline. The page is embedded in the binary — no static files to deploy.
+
 ### Local AI (no API key)
 
 FenC discovers local models from **Ollama** (`http://localhost:11434`) and

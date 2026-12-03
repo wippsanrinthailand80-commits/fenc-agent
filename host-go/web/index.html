@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FenC · Coding Agent</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark">❯</span>
+        <span class="brand-name">fenc</span>
+        <span class="version" id="version">0.2.0</span>
+      </div>
+      <div class="top-meta">
+        <span class="pill" id="statusPill">connecting…</span>
+        <label class="field"><span>provider</span><select id="provider"></select></label>
+        <label class="field"><span>model</span><select id="model"></select></label>
+        <label class="toggle"><input type="checkbox" id="risky"><span>allow risky</span></label>
+      </div>
+    </header>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head"><span>sessions</span><button class="mini" id="newSession" type="button">+ new</button></div>
+        <div class="list" id="sessions"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><span>tools</span><span class="count" id="toolCount">0</span></div>
+        <div class="list compact" id="tools"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><span>skills</span></div>
+        <div class="list compact" id="skills"></div>
+      </section>
+    </aside>
+
+    <main class="chat">
+      <div class="messages" id="messages">
+        <div class="empty" id="empty">
+          <span class="mark">❯</span>
+          <p>Ask the agent to inspect, edit, or test this workspace.</p>
+          <p class="hint">Type <code>@path/to/file</code> to attach a file. Enter sends, Shift+Enter adds a line.</p>
+        </div>
+      </div>
+      <form class="composer" id="composer">
+        <textarea id="prompt" rows="3" placeholder="Message fenc…" spellcheck="false"></textarea>
+        <div class="composer-bar">
+          <span class="hint" id="context">root: .</span>
+          <button type="submit" id="send">send <span class="mark">❯</span></button>
+        </div>
+      </form>
+    </main>
+
+    <footer class="foot">
+      <span id="footStatus">ready</span>
+      <span id="footRight">FenC v0.2.0 · local-first</span>
+    </footer>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
