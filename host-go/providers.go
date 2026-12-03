@@ -44,6 +44,7 @@ func providerRegistry() []ProviderPreset {
 			[]string{"llama3.1", "qwen2.5-coder", "deepseek-r1"}, true},
 		{"lmstudio", "LM Studio (local)", "http://localhost:1234/v1", "", "openai", "local-model",
 			[]string{"local-model"}, true},
+		{"local", "Local AI (selected)", "", "", "openai", "", []string{}, true},
 	}
 }
 
@@ -71,7 +72,12 @@ func detectProvider() ProviderPreset {
 			return p
 		}
 	}
-	if os.Getenv("OPENAI_BASE_URL") != "" || os.Getenv("FENC_LLM_BASE_URL") != "" {
+	if cfg, err := loadLocalConfig(envOr("FENC_ROOT", ".")); err == nil && cfg.BaseURL != "" {
+		if p, ok := findProvider("local"); ok {
+			return p
+		}
+	}
+	if baseOverride() != "" || os.Getenv("OPENAI_BASE_URL") != "" {
 		return providerRegistry()[0] // openai protocol with a custom base URL
 	}
 	return providerRegistry()[0]
@@ -117,6 +123,14 @@ func llmFromEnv() (*LLMClient, error) {
 	model := os.Getenv("FENC_MODEL")
 	if model == "" {
 		model = p.DefaultModel
+	}
+	// `local` is configured from .fenc/local.json (written by `fenc local use`).
+	if p.Name == "local" {
+		cfg, err := loadLocalConfig(envOr("FENC_ROOT", "."))
+		if err != nil || cfg.BaseURL == "" || cfg.Model == "" {
+			return nil, fmt.Errorf("no local model selected — run: fenc local use <model>")
+		}
+		base, model = cfg.BaseURL, cfg.Model
 	}
 	return &LLMClient{
 		Provider: p.Name,

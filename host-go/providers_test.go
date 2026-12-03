@@ -11,7 +11,7 @@ import (
 
 func TestProviderRegistry(t *testing.T) {
 	ps := providerRegistry()
-	want := []string{"openai", "anthropic", "gemini", "openrouter", "groq", "deepseek", "mistral", "together", "ollama", "lmstudio"}
+	want := []string{"openai", "anthropic", "gemini", "openrouter", "groq", "deepseek", "mistral", "together", "ollama", "lmstudio", "local"}
 	if len(ps) != len(want) {
 		t.Fatalf("providers=%d want %d", len(ps), len(want))
 	}
@@ -19,7 +19,10 @@ func TestProviderRegistry(t *testing.T) {
 		if p.Name != want[i] {
 			t.Fatalf("provider[%d]=%s want %s", i, p.Name, want[i])
 		}
-		if p.Protocol == "" || p.DefaultModel == "" || len(p.Models) == 0 {
+		if p.Protocol == "" {
+			t.Fatalf("incomplete preset: %+v", p)
+		}
+		if p.Name != "local" && (p.DefaultModel == "" || len(p.Models) == 0) {
 			t.Fatalf("incomplete preset: %+v", p)
 		}
 	}

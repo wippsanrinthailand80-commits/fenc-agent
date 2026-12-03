@@ -187,6 +187,58 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 		}
 		return 0
 
+	case "local":
+		if len(args) < 2 || args[1] == "list" {
+			fmt.Fprint(out, localStatus(context.Background(), root))
+			if cfg, err := loadLocalConfig(root); err == nil {
+				fmt.Fprintf(out, "selected  %s/%s  %s\n", cfg.Provider, cfg.Model, cfg.BaseURL)
+			} else {
+				fmt.Fprintln(out, "(no local model selected — fenc local use <model>)")
+			}
+			return 0
+		}
+		switch args[1] {
+		case "off":
+			if err := os.Remove(localConfigPath(root)); err != nil && !os.IsNotExist(err) {
+				fmt.Fprintln(errOut, "error:", err)
+				return 1
+			}
+			fmt.Fprintln(out, "local model selection removed")
+			return 0
+		case "use":
+			if len(args) < 3 {
+				fmt.Fprintln(errOut, "usage: fenc local use <model>")
+				return 2
+			}
+			model := args[2]
+			for _, srv := range localServers(root) {
+				ok, models, _ := probeLocal(context.Background(), srv)
+				if !ok {
+					continue
+				}
+				for _, m := range models {
+					if m != model {
+						continue
+					}
+					base := strings.TrimRight(srv.BaseURL, "/")
+					if !strings.HasSuffix(base, "/v1") {
+						base += "/v1"
+					}
+					if err := saveLocalConfig(root, LocalConfig{Provider: srv.Name, BaseURL: base, Model: model}); err != nil {
+						fmt.Fprintln(errOut, "error:", err)
+						return 1
+					}
+					fmt.Fprintf(out, "selected local model %s (%s -> %s)\n", model, srv.Name, base)
+					return 0
+				}
+			}
+			fmt.Fprintln(errOut, "error: model not found on a reachable local server — fenc local list")
+			return 1
+		default:
+			fmt.Fprintln(errOut, "usage: fenc local [list|use <model>|off]")
+			return 2
+		}
+
 	case "install":
 		dir := ""
 		if len(args) > 1 {
@@ -246,6 +298,7 @@ Usage:
   fenc patch <file> [diff-file]  apply a unified diff (stdin if diff-file omitted)
   fenc run <prompt>              ReAct loop (needs FENC_LLM_BASE_URL + FENC_LLM_API_KEY)
   fenc mcp                       MCP server over stdio (FENC_YES=1 enables risky tools)
+  fenc local [list|use <model>|off]  local AI (Ollama / LM Studio / custom)
   fenc install [dir]             copy this binary to dir/fenc (default ~/.local/bin)
   fenc version                   print version
   fenc help                      show this help

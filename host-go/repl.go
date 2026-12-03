@@ -524,18 +524,91 @@ func (r *repl) handle(line string) int {
 		if name == "" {
 			name = r.provider
 		}
-		p, ok := findProvider(name)
-		if !ok {
-			fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown provider:", name)
-			break
-		}
-		fmt.Fprintf(r.out, "%s%s%s %s(%s)%s\n", bold, p.DisplayName, reset, dim, p.Protocol, reset)
-		for _, m := range p.Models {
-			mark := " "
-			if m == r.model && name == r.provider {
-				mark = amber + "❯" + reset
+		// live models for local servers
+		for _, srv := range localServers(r.root) {
+			if srv.Name == name {
+				ok, models, err := probeLocal(context.Background(), srv)
+				if err != nil || !ok {
+					fmt.Fprintln(r.errOut, red+"error:"+reset, "local server unreachable:", srv.BaseURL)
+				} else {
+					fmt.Fprintf(r.out, "%s%s%s  %s(%s)%s\n", bold, srv.Name, reset, dim, srv.BaseURL, reset)
+					for _, m := range models {
+						mark := " "
+						if m == r.model {
+							mark = amber + "❯" + reset
+						}
+						fmt.Fprintf(r.out, "  %s %s\n", mark, m)
+					}
+				}
+				break
 			}
-			fmt.Fprintf(r.out, "  %s %s\n", mark, m)
+		}
+		if name != "local" && name != "ollama" && name != "lmstudio" && name != "custom" {
+			p, ok := findProvider(name)
+			if !ok {
+				fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown provider:", name)
+				break
+			}
+			fmt.Fprintf(r.out, "%s%s%s %s(%s)%s\n", bold, p.DisplayName, reset, dim, p.Protocol, reset)
+			for _, m := range p.Models {
+				mark := " "
+				if m == r.model && name == r.provider {
+					mark = amber + "❯" + reset
+				}
+				fmt.Fprintf(r.out, "  %s %s\n", mark, m)
+			}
+		}
+
+	case "local":
+		switch {
+		case arg == "" || arg == "list":
+			fmt.Fprint(r.out, localStatus(context.Background(), r.root))
+			if cfg, err := loadLocalConfig(r.root); err == nil {
+				fmt.Fprintf(r.out, "%sselected%s  %s/%s  %s\n", green, reset, cfg.Provider, cfg.Model, cfg.BaseURL)
+			} else {
+				fmt.Fprintln(r.out, dim+"(no local model selected — /local use <model>)"+reset)
+			}
+		case arg == "off":
+			_ = os.Remove(localConfigPath(r.root))
+			r.provider, r.model = "openai", detectProvider().DefaultModel
+			fmt.Fprintln(r.out, amber+"local off"+reset)
+
+		case strings.HasPrefix(arg, "use "):
+			model := strings.TrimSpace(strings.TrimPrefix(arg, "use "))
+			found := false
+			for _, srv := range localServers(r.root) {
+				ok, models, _ := probeLocal(context.Background(), srv)
+				if !ok {
+					continue
+				}
+				for _, m := range models {
+					if m != model {
+						continue
+					}
+					base := strings.TrimRight(srv.BaseURL, "/")
+					if !strings.HasSuffix(base, "/v1") {
+						base += "/v1"
+					}
+					cfg := LocalConfig{Provider: srv.Name, BaseURL: base, Model: model}
+					if err := saveLocalConfig(r.root, cfg); err != nil {
+						fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+					} else {
+						r.provider, r.model = "local", model
+						if r.llm != nil {
+							r.llm.Provider, r.llm.Protocol, r.llm.BaseURL, r.llm.Model, r.llm.APIKey = "local", "openai", base, model, ""
+						}
+						fmt.Fprintf(r.out, "%slocal model%s  %s%s%s  %s\n", green, reset, green, model, reset, base)
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				fmt.Fprintln(r.errOut, red+"error:"+reset, "model not found on any reachable local server — /local list")
+			}
+
+		default:
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "usage: /local [list|use <model>|off]")
 		}
 
 	case "model":
@@ -799,6 +872,7 @@ func (r *repl) printHelp() {
   /exec <cmd>         sandboxed command, 30s timeout (Zig)
   /stream <cmd>       same, printed line by line in real time
   /patch <file> [df]  apply unified diff; reads stdin if [df] omitted
+  /local [list|use <model>|off]  discover/select a local AI model
   /provider [name]    switch/list LLM provider (openai, anthropic, gemini, ...)
   /models [provider]  list models for a provider
   /root [dir]         show or change workspace root

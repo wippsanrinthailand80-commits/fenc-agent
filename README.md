@@ -95,6 +95,24 @@ session as context but never writes to it. Nine starting tools are ready: `searc
 `←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
 `Allow tool(args)? [y/N]` inline; `/yes on` skips that prompt.
 
+### Local AI (no API key)
+
+FenC discovers local models from **Ollama** (`http://localhost:11434`) and
+**LM Studio** (`http://localhost:1234`), plus any custom OpenAI-compatible
+endpoint set via `FENC_LLM_BASE_URL` / `FENC_BASEURL`.
+
+```sh
+fenc local list                 # show reachable servers + their models
+fenc local use llama3.1:latest  # select one (saved to <root>/.fenc/local.json)
+fenc local off                  # forget the selection
+fenc run "explain this repo"    # now uses the local model, no key needed
+```
+
+In the shell: `/local`, `/local use <model>`, `/local off`, and
+`/models ollama` / `/models lmstudio` / `/models local` for **live** model
+lists. The selected provider is `local`; override with `FENC_PROVIDER`.
+Selection lives at `<root>/.fenc/local.json` — no credentials are stored.
+
 ### Starting tools & skills
 
 | Tool | Backing | Confirm |
