@@ -10,7 +10,7 @@ GEN_DIR   := generated
 
 FENC_INPUT := fenc/spec/agent.fenc
 
-.PHONY: all gen build build-zig build-rust build-go test test-go test-rust test-zig test-integration clean
+.PHONY: all gen build build-zig build-rust build-go test test-go test-rust test-zig test-integration install uninstall clean
 
 all: build
 
@@ -51,6 +51,17 @@ test-zig:
 
 test-integration:
 	CGO_ENABLED=1 $(GO) test ./host-go/...
+
+## ---- CLI install ----
+PREFIX ?= $(HOME)/.local
+DESTDIR ?=
+
+install: build
+	@mkdir -p $(DESTDIR)$(PREFIX)/bin
+	./build/host-go install $(DESTDIR)$(PREFIX)/bin
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/fenc
 
 clean:
 	rm -rf $(BUILD_DIR) $(GEN_DIR) engine-rust/target

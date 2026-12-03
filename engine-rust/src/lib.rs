@@ -312,9 +312,6 @@ fn apply_patch_impl(root: &str, file: &str, patch: &str) -> Result<(String, Stri
 #[derive(Default)]
 struct Hunk {
     old_start: usize, // 1-based; 0 means append-at-end style
-    old_count: usize,
-    new_start: usize,
-    new_count: usize,
     lines: Vec<DiffLine>,
 }
 
@@ -367,9 +364,9 @@ fn apply_unified_diff(original: &str, patch: &str) -> Result<String, (i32, Strin
             }
             return Err((FENC_ERR_PATCH_PARSE, format!("expected hunk header, got: {l}")));
         }
-        let (old_start, old_count, new_start, new_count) =
+        let (old_start, old_count, _new_start, new_count) =
             parse_hunk_header(l).ok_or((FENC_ERR_PATCH_PARSE, format!("bad hunk header: {l}")))?;
-        let mut hunk = Hunk { old_start, old_count, new_start, new_count, lines: Vec::new() };
+        let mut hunk = Hunk { old_start, lines: Vec::new() };
         let mut seen_old = 0usize;
         let mut seen_new = 0usize;
         while seen_old < old_count || seen_new < new_count {

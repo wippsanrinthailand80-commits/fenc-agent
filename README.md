@@ -19,6 +19,17 @@ C-like Interface Definition Language and **C-ABI** code generator, per
 - **`orchestrator` (Elixir, Phase 5)** background **multi-agent** tasks via
   **Port** (no NIF).
 
+## Install CLI
+```sh
+# one-line source installer (needs go, cargo, zig, cc, make):
+curl -fsSL https://raw.githubusercontent.com/wippsanrinthailand80-commits/fenc-agent/main/install.sh | sh
+# or from a checkout:
+make install                      # -> ~/.local/bin/fenc
+PREFIX=/usr/local make install    # system-wide
+```
+Then: `fenc help`, `fenc search <regex>`, `fenc exec '<cmd>'`, `fenc stream '<cmd>'`,
+`fenc patch <file> <diff>`, `fenc run '<prompt>'` (needs LLM env vars), `fenc install [dir]`.
+
 ## Build & test
 ```sh
 make build && make test   # gen + zig + rust + go, unit + C-ABI integration
