@@ -78,8 +78,11 @@ Plain text runs the agent.  /help for commands.  Ctrl+C cancels.
 
 Plain text is sent to the ReAct agent; tokens stream back as they arrive.
 Slash commands: `/help`, `/run <prompt>`, `/search <regex>`, `/exec <cmd>`,
-`/stream <cmd>`, `/patch <file> [diff-file]`, `/root [dir]`, `/model [id]`,
-`/yes on|off`, `/clear`, `/version`, `/exit`. Use `↑/↓` for history,
+`/stream <cmd>`, `/patch <file> [diff-file]`, `/todos`, `/tools`, `/status`,
+`/history`, `/root [dir]`, `/model [id]`, `/yes on|off`, `/clear`, `/version`,
+`/exit`. Four starting tools are ready: `search_symbol`, `apply_patch`,
+`exec_cmd`, `update_todos`. The agent maintains an **AI todo list** with
+`update_todos`; view it with `/todos` (persisted at `<root>/.fenc/todos.json`). Use `↑/↓` for history,
 `←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
 `Allow tool(args)? [y/N]` inline; `/yes on` skips that prompt.
 

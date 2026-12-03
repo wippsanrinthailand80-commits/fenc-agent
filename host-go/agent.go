@@ -20,13 +20,14 @@ type Confirmer func(tool string, argsJSON string) bool
 // Agent is the ReAct tool-calling orchestrator.
 type Agent struct {
 	LLM        Chatter
-	Root       string  // workspace root for CodeEngine + SandboxRunner
-	MaxIter    int     // ReAct loop cap
-	Confirm    Confirmer // required for apply_patch / exec_cmd
+	Root       string       // workspace root for CodeEngine + SandboxRunner
+	MaxIter    int          // ReAct loop cap
+	Confirm    Confirmer    // required for apply_patch / exec_cmd
 	OnToken    func(string) // streamed LLM tokens
 	OnStep     func(string) // human-readable trace
-	WorkDir    string  // sandbox working dir for exec_cmd (defaults to Root)
-	CmdTimeout uint64  // exec_cmd timeout ms (default 30s)
+	WorkDir    string       // sandbox working dir for exec_cmd (defaults to Root)
+	CmdTimeout uint64       // exec_cmd timeout ms (default 30s)
+	Todos      *TodoStore   // AI todo list exposed as the `update_todos` tool
 }
 
 // FenC tool schemas exposed to the LLM.
@@ -69,8 +70,8 @@ func fencTools() []Tool {
 				Parameters: map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"cmd":         map[string]any{"type": "string", "description": "shell command"},
-						"timeout_ms":  map[string]any{"type": "integer", "description": "timeout ms", "default": 30000},
+						"cmd":        map[string]any{"type": "string", "description": "shell command"},
+						"timeout_ms": map[string]any{"type": "integer", "description": "timeout ms", "default": 30000},
 					},
 					"required": []string{"cmd"},
 				},
@@ -108,8 +109,13 @@ func (a *Agent) Run(ctx context.Context, userPrompt string) (string, error) {
 		{Role: "user", Content: userPrompt},
 	}
 
+	tools := fencTools()
+	if a.Todos != nil {
+		tools = append(tools, todoTool())
+	}
+
 	for iter := 0; iter < maxIter; iter++ {
-		res, err := a.LLM.ChatStream(ctx, messages, fencTools(), a.OnToken)
+		res, err := a.LLM.ChatStream(ctx, messages, tools, a.OnToken)
 		if err != nil {
 			return "", err
 		}
@@ -172,6 +178,22 @@ func (a *Agent) dispatchTool(ctx context.Context, tc ToolCall, workDir string, t
 			return "error: " + err.Error()
 		}
 		return "applied. diff preview:\n" + res.DiffPreview
+
+	case "update_todos":
+		if a.Todos == nil {
+			return "error: todo store not configured"
+		}
+		var args struct {
+			Todos []Todo `json:"todos"`
+		}
+		if err := json.Unmarshal([]byte(argsJSON), &args); err != nil {
+			return "error: invalid arguments: " + err.Error()
+		}
+		items, err := a.Todos.Replace(args.Todos)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return fmt.Sprintf("todo list updated (%d items) at %s", len(items), a.Todos.Path())
 
 	case "exec_cmd":
 		var args struct {

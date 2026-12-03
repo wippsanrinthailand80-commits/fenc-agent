@@ -191,10 +191,12 @@ type repl struct {
 	yes         bool
 	history     []string
 	llm         *LLMClient
+	todos       *TodoStore
 }
 
 func newREPL(out, errOut io.Writer, in *os.File) *repl {
 	r := &repl{out: out, errOut: errOut, root: envOr("FENC_ROOT", "."), model: envOr("FENC_MODEL", "gpt-4o-mini")}
+	r.todos = NewTodoStore(r.root)
 	fd := int(in.Fd())
 	if term.IsTerminal(fd) {
 		r.lines = &ttyLines{out: out, fd: fd, history: &r.history}
@@ -220,7 +222,7 @@ func (r *repl) rule() {
 
 func (r *repl) loop() int {
 	fmt.Fprintf(r.out, "%sfenc %s%s  %s·%s %s\n", bold, version, reset, dim, reset, r.root)
-	fmt.Fprintf(r.out, "%sPlain text runs the agent.  /help for commands.  Ctrl+C cancels.%s\n", dim, reset)
+	fmt.Fprintf(r.out, "%sPlain text runs the agent.  %d tools ready — /tools, /todos, /help.  Ctrl+C cancels.%s\n", dim, 4, reset)
 	r.rule()
 
 	for {
@@ -283,6 +285,7 @@ func (r *repl) handle(line string) int {
 			fmt.Fprintln(r.errOut, red+"error:"+reset, "not a directory:", arg)
 		} else {
 			r.root = arg
+			r.todos = NewTodoStore(r.root)
 			fmt.Fprintf(r.out, "%sroot%s  %s%s%s\n", dim, reset, green, r.root, reset)
 		}
 
@@ -307,6 +310,57 @@ func (r *repl) handle(line string) int {
 				r.llm.Model = arg
 			}
 			fmt.Fprintf(r.out, "%smodel%s  %s%s%s\n", dim, reset, green, r.model, reset)
+		}
+
+	case "todos":
+		items := r.todos.List()
+		if len(items) == 0 {
+			fmt.Fprintf(r.out, "%s(no todos) — the agent can add them with update_todos%s\n", dim, reset)
+			break
+		}
+		for _, it := range items {
+			mark := dim + "[ ]" + reset
+			switch it.Status {
+			case "completed":
+				mark = green + "[x]" + reset
+			case "in_progress":
+				mark = amber + "[~]" + reset
+			}
+			fmt.Fprintf(r.out, "  %s %2d. %s%s\n", mark, it.ID, it.Content, reset)
+		}
+		fmt.Fprintf(r.out, "%s%s%s\n", dim, r.todos.Path(), reset)
+
+	case "tools":
+		fmt.Fprintf(r.out, "%stool%s        %sconfirmation%s\n", dim, dim, dim, reset)
+		for _, row := range [][2]string{
+			{"search_symbol", "no"}, {"apply_patch", "yes"}, {"exec_cmd", "yes"}, {"update_todos", "no"},
+		} {
+			c := cyan
+			if row[1] == "yes" {
+				c = amber
+			}
+			fmt.Fprintf(r.out, "%s%-14s%s  %s%s%s\n", c, row[0], reset, c, row[1], reset)
+		}
+		fmt.Fprintln(r.out, dim+"(MCP client tools available in host-go/mcp.go)"+reset)
+
+	case "status":
+		confirm := "on"
+		if r.yes {
+			confirm = "off (auto-confirm)"
+		}
+		fmt.Fprintf(r.out, "%sroot%s      %s\n", dim, reset, r.root)
+		fmt.Fprintf(r.out, "%smodel%s     %s\n", dim, reset, r.model)
+		fmt.Fprintf(r.out, "%sconfirm%s   %s\n", dim, reset, confirm)
+		fmt.Fprintf(r.out, "%stools%s     %d\n", dim, reset, 4)
+		fmt.Fprintf(r.out, "%stodos%s     %d  %s\n", dim, reset, len(r.todos.List()), r.todos.Path())
+
+	case "history":
+		if len(r.history) == 0 {
+			fmt.Fprintln(r.out, dim+"(empty)"+reset)
+			break
+		}
+		for i, h := range r.history {
+			fmt.Fprintf(r.out, "%s%2d%s  %s\n", dim, i+1, reset, h)
 		}
 
 	case "search":
@@ -392,6 +446,7 @@ func (r *repl) chat(prompt string) int {
 		Root:    r.root,
 		WorkDir: r.root,
 		Confirm: r.confirm,
+		Todos:   r.todos,
 		OnStep: func(step string) {
 			fmt.Fprintf(r.out, "\n%s→%s %s\n", dim, reset, step)
 		},
@@ -424,6 +479,10 @@ func (r *repl) printHelp() {
 
   <text>              send prompt to the agent (ReAct loop)
   /run <prompt>       same as plain text
+  /todos              show AI todo list (<root>/.fenc/todos.json)
+  /tools              show starting tools + confirmation policy
+  /status             root, model, confirmation, tool/todo counts
+  /history            command history
   /search <regex>     ignore-aware code search (Rust)
   /exec <cmd>         sandboxed command, 30s timeout (Zig)
   /stream <cmd>       same, printed line by line in real time

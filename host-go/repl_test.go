@@ -47,15 +47,20 @@ func TestREPLLoopCommands(t *testing.T) {
 		"/root " + tmp,
 		"/yes on",
 		"/help",
+		"/todos",
+		"/tools",
+		"/status",
+		"/history",
 		"/bogus",
 		"/exit",
 	}}
 	r := &repl{out: &out, errOut: &errOut, lines: lines, root: ".", model: "m", llm: nil}
+	r.todos = NewTodoStore(".")
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d err=%s", code, errOut.String())
 	}
 	s := out.String()
-	for _, want := range []string{"fenc 0.2.0", "/search", "bye"} {
+	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "bye"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in output:\n%s", want, s)
 		}
@@ -96,6 +101,7 @@ func TestREPLSearchAndChatWithoutLLM(t *testing.T) {
 	var out, errOut bytes.Buffer
 	lines := &scriptLines{items: []string{"/search needle", "chat with no llm", "/exit"}}
 	r := &repl{out: &out, errOut: &errOut, lines: lines, root: tmp}
+	r.todos = NewTodoStore(tmp)
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d", code)
 	}
