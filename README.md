@@ -26,3 +26,7 @@ make build && make test   # gen + zig + rust + go, unit + C-ABI integration
 ```
 
 Generated `generated/` is produced by `make gen`; **do not edit it**.
+
+## License
+
+[MIT](LICENSE) © 2026 wippsanrinthailand80-commits
