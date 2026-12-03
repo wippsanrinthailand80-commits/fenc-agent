@@ -21,7 +21,28 @@ import (
 const version = "0.2.0"
 
 func main() {
+	// No args -> interactive FenC shell (OpenCode-style prompt).
+	if len(os.Args) == 1 {
+		os.Exit(replMain())
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Stdin))
+}
+
+// llmFromEnv reads LLM config from the environment (used by `fenc run` and
+// the interactive shell).
+func llmFromEnv() (*LLMClient, error) {
+	base := os.Getenv("FENC_LLM_BASE_URL")
+	if base == "" {
+		base = os.Getenv("OPENAI_BASE_URL")
+	}
+	key := os.Getenv("FENC_LLM_API_KEY")
+	if key == "" {
+		key = os.Getenv("OPENAI_API_KEY")
+	}
+	if base == "" || key == "" {
+		return nil, fmt.Errorf("set FENC_LLM_BASE_URL + FENC_LLM_API_KEY (or OPENAI_BASE_URL + OPENAI_API_KEY)")
+	}
+	return &LLMClient{BaseURL: base, APIKey: key, Model: envOr("FENC_MODEL", "gpt-4o-mini")}, nil
 }
 
 func run(args []string, out, errOut io.Writer, in io.Reader) int {
@@ -136,17 +157,9 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 			fmt.Fprintln(errOut, "usage: fenc run <prompt>")
 			return 2
 		}
-		base := os.Getenv("FENC_LLM_BASE_URL")
-		if base == "" {
-			base = os.Getenv("OPENAI_BASE_URL")
-		}
-		key := os.Getenv("FENC_LLM_API_KEY")
-		if key == "" {
-			key = os.Getenv("OPENAI_API_KEY")
-		}
-		model := envOr("FENC_MODEL", "gpt-4o-mini")
-		if base == "" || key == "" {
-			fmt.Fprintln(errOut, "error: set FENC_LLM_BASE_URL + FENC_LLM_API_KEY (or OPENAI_BASE_URL + OPENAI_API_KEY)")
+		llm, err := llmFromEnv()
+		if err != nil {
+			fmt.Fprintln(errOut, "error:", err)
 			return 1
 		}
 		confirmConfirm := func(tool, argsJSON string) bool {
@@ -158,8 +171,9 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 			answer := strings.ToLower(strings.TrimSpace(line))
 			return answer == "y" || answer == "yes"
 		}
+		llm.OnDelta = func(tok string) { fmt.Fprint(out, tok) }
 		ag := &Agent{
-			LLM:     &LLMClient{BaseURL: base, APIKey: key, Model: model, OnDelta: func(tok string) { fmt.Fprint(out, tok) }},
+			LLM:     llm,
 			Root:    root,
 			WorkDir: root,
 			Confirm: confirmConfirm,
@@ -171,6 +185,21 @@ func run(args []string, out, errOut io.Writer, in io.Reader) int {
 		}
 		fmt.Fprintln(out)
 		fmt.Fprintln(out, answer)
+		return 0
+
+	case "mcp":
+		// MCP server over stdio: protocol on stdin/stdout, logs on stderr.
+		allowRisky := os.Getenv("FENC_YES") == "1"
+		srv := &MCPServer{Root: root, WorkDir: root, AllowRisky: allowRisky, Version: version}
+		if allowRisky {
+			fmt.Fprintln(errOut, "fenc mcp: ready (search_symbol, apply_patch, exec_cmd enabled via FENC_YES=1)")
+		} else {
+			fmt.Fprintln(errOut, "fenc mcp: ready (search_symbol only; set FENC_YES=1 to enable apply_patch and exec_cmd)")
+		}
+		if err := srv.Serve(context.Background(), in, out); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return 1
+		}
 		return 0
 
 	case "install":
@@ -225,11 +254,13 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `fenc — FenC multi-language coding agent CLI
 
 Usage:
+  fenc                           interactive shell (prompts, history, slash commands)
   fenc search <regex>            ignore-aware symbol/text search (Rust)
   fenc exec <cmd> [timeout_ms]   sandboxed shell command (Zig)
   fenc stream <cmd> [timeout_ms] stream stdout line-by-line in real time
   fenc patch <file> [diff-file]  apply a unified diff (stdin if diff-file omitted)
   fenc run <prompt>              ReAct loop (needs FENC_LLM_BASE_URL + FENC_LLM_API_KEY)
+  fenc mcp                       MCP server over stdio (FENC_YES=1 enables risky tools)
   fenc install [dir]             copy this binary to dir/fenc (default ~/.local/bin)
   fenc version                   print version
   fenc help                      show this help

@@ -53,6 +53,7 @@ Add `~/.local/bin` to your `PATH` if it is not already there.
 ## Usage
 
 ```sh
+fenc                              # interactive shell (prompts, history, slash commands)
 fenc help
 fenc search '<regex>'             # ignore-aware symbol/text search (Rust)
 fenc exec '<cmd>' [timeout_ms]    # run a command with a timeout (Zig), default 30000 ms
@@ -63,6 +64,24 @@ fenc mcp                          # run as an MCP server over stdio (see below)
 fenc install [dir]                # copy this binary to dir/fenc (default ~/.local/bin)
 fenc version
 ```
+
+### Interactive shell
+
+Running `fenc` with no arguments opens a prompt-driven shell:
+
+```text
+fenc 0.2.0  · /path/to/project
+Plain text runs the agent.  /help for commands.  Ctrl+C cancels.
+────────────────────────────────────────────────────────
+❯ fenc  /path/to/project  find the config parser and explain it
+```
+
+Plain text is sent to the ReAct agent; tokens stream back as they arrive.
+Slash commands: `/help`, `/run <prompt>`, `/search <regex>`, `/exec <cmd>`,
+`/stream <cmd>`, `/patch <file> [diff-file]`, `/root [dir]`, `/model [id]`,
+`/yes on|off`, `/clear`, `/version`, `/exit`. Use `↑/↓` for history,
+`←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
+`Allow tool(args)? [y/N]` inline; `/yes on` skips that prompt.
 
 ### Environment variables
 
