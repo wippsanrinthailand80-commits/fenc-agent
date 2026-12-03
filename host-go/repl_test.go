@@ -51,6 +51,17 @@ func TestREPLLoopCommands(t *testing.T) {
 		"/tools",
 		"/provider",
 		"/models",
+		"/new",
+		"/sessions",
+		"/undo",
+		"/redo",
+		"/agent review",
+		"/agent",
+		"/mcps",
+		"/reload",
+		"/btw why?",
+		"/resume nope",
+		"/export",
 		"/status",
 		"/history",
 		"/bogus",
@@ -58,11 +69,13 @@ func TestREPLLoopCommands(t *testing.T) {
 	}}
 	r := &repl{out: &out, errOut: &errOut, lines: lines, root: ".", model: "m", llm: nil}
 	r.todos = NewTodoStore(".")
+	r.sessions = NewSessionStore(".")
+	r.session = r.sessions.Create(".")
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d err=%s", code, errOut.String())
 	}
 	s := out.String()
-	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/provider", "/models", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "openai", "anthropic", "gemini", "bye"} {
+	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/provider", "/models", "/new", "/sessions", "/agent", "/mcps", "/reload", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "openai", "anthropic", "gemini", "review", "MCP", "new session", "bye"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in output:\n%s", want, s)
 		}
@@ -70,7 +83,7 @@ func TestREPLLoopCommands(t *testing.T) {
 	if r.root != tmp || !r.yes {
 		t.Fatalf("state: root=%q yes=%v", r.root, r.yes)
 	}
-	if !strings.Contains(errOut.String(), "unknown command") {
+	if !strings.Contains(errOut.String(), "unknown command") || !strings.Contains(errOut.String(), "LLM not configured") {
 		t.Fatalf("unknown command not on errOut: %q", errOut.String())
 	}
 }
@@ -104,6 +117,8 @@ func TestREPLSearchAndChatWithoutLLM(t *testing.T) {
 	lines := &scriptLines{items: []string{"/search needle", "chat with no llm", "/exit"}}
 	r := &repl{out: &out, errOut: &errOut, lines: lines, root: tmp}
 	r.todos = NewTodoStore(tmp)
+	r.sessions = NewSessionStore(tmp)
+	r.session = r.sessions.Create(tmp)
 	if code := r.loop(); code != 0 {
 		t.Fatalf("loop code=%d", code)
 	}

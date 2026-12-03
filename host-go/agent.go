@@ -28,6 +28,8 @@ type Agent struct {
 	WorkDir    string       // sandbox working dir for exec_cmd (defaults to Root)
 	CmdTimeout uint64       // exec_cmd timeout ms (default 30s)
 	Todos      *TodoStore   // AI todo list exposed as the `update_todos` tool
+	History    []Message    // prior conversation turns (session continuity)
+	System     string       // optional system prompt override (agent role)
 }
 
 // FenC tool schemas exposed to the LLM.
@@ -104,10 +106,13 @@ func (a *Agent) Run(ctx context.Context, userPrompt string) (string, error) {
 		confirm = func(tool, args string) bool { return false }
 	}
 
-	messages := []Message{
-		{Role: "system", Content: systemPrompt()},
-		{Role: "user", Content: userPrompt},
+	sys := a.System
+	if sys == "" {
+		sys = systemPrompt()
 	}
+	messages := []Message{{Role: "system", Content: sys}}
+	messages = append(messages, append([]Message{}, a.History...)...)
+	messages = append(messages, Message{Role: "user", Content: userPrompt})
 
 	tools := fencTools()
 	if a.Todos != nil {

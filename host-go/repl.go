@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/term"
@@ -193,11 +195,20 @@ type repl struct {
 	history     []string
 	llm         *LLMClient
 	todos       *TodoStore
+	sessions    *SessionStore
+	session     *Session
+	agentRole   string
+	system      string
+	undoStack   [][]Message
+	redoStack   [][]Message
 }
 
 func newREPL(out, errOut io.Writer, in *os.File) *repl {
 	r := &repl{out: out, errOut: errOut, root: envOr("FENC_ROOT", "."), model: envOr("FENC_MODEL", "gpt-4o-mini")}
 	r.todos = NewTodoStore(r.root)
+	r.sessions = NewSessionStore(r.root)
+	r.session = r.sessions.Create(r.root)
+	r.agentRole = "build"
 	r.provider = detectProvider().Name
 	fd := int(in.Fd())
 	if term.IsTerminal(fd) {
@@ -279,6 +290,164 @@ func (r *repl) handle(line string) int {
 	case "help", "?":
 		r.printHelp()
 
+	case "new":
+		r.session = r.sessions.Create(r.root)
+		r.undoStack, r.redoStack = nil, nil
+		fmt.Fprintf(r.out, "%snew session%s  %s\n", green, reset, r.session.ID)
+
+	case "sessions":
+		list := r.sessions.List()
+		if len(list) == 0 {
+			fmt.Fprintln(r.out, dim+"(no saved sessions)"+reset)
+			break
+		}
+		for _, sess := range list {
+			mark := " "
+			if r.session != nil && sess.ID == r.session.ID {
+				mark = amber + "❯" + reset
+			}
+			fmt.Fprintf(r.out, "  %s %s  %s  %s%d%s msgs  %s\n", mark, sess.ID, sess.Modified, dim, len(sess.Messages), reset, sess.Title)
+		}
+
+	case "resume":
+		if arg == "" {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "usage: /resume <session-id>")
+			break
+		}
+		sess, err := r.sessions.Load(arg)
+		if err != nil {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+			break
+		}
+		r.session, r.undoStack, r.redoStack = sess, nil, nil
+		fmt.Fprintf(r.out, "%sresumed%s  %s  (%d messages)\n", green, reset, sess.ID, len(sess.Messages))
+
+	case "export":
+		dest := arg
+		if dest == "" {
+			dest = filepath.Join(r.root, ".fenc", "sessions", r.session.ID+".json")
+		}
+		if err := r.sessions.Export(r.session, dest); err != nil {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+		} else {
+			fmt.Fprintf(r.out, "%sexported%s  %s\n", green, reset, dest)
+		}
+
+	case "undo":
+		if len(r.undoStack) == 0 {
+			fmt.Fprintln(r.out, dim+"(nothing to undo)"+reset)
+			break
+		}
+		r.redoStack = append(r.redoStack, append([]Message{}, r.session.Messages...))
+		prev := r.undoStack[len(r.undoStack)-1]
+		r.undoStack = r.undoStack[:len(r.undoStack)-1]
+		r.session.Messages = prev
+		_ = r.sessions.Save(r.session)
+		fmt.Fprintln(r.out, amber+"undone"+reset, dim+"(conversation only — file edits are not reverted)"+reset)
+
+	case "redo":
+		if len(r.redoStack) == 0 {
+			fmt.Fprintln(r.out, dim+"(nothing to redo)"+reset)
+			break
+		}
+		r.undoStack = append(r.undoStack, append([]Message{}, r.session.Messages...))
+		next := r.redoStack[len(r.redoStack)-1]
+		r.redoStack = r.redoStack[:len(r.redoStack)-1]
+		r.session.Messages = next
+		_ = r.sessions.Save(r.session)
+		fmt.Fprintln(r.out, green+"redone"+reset)
+
+	case "editor":
+		editor := os.Getenv("VISUAL")
+		if editor == "" {
+			editor = os.Getenv("EDITOR")
+		}
+		if editor == "" {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "set VISUAL or EDITOR")
+			break
+		}
+		seed := arg
+		if seed == "" && len(r.session.Messages) > 0 {
+			seed = r.session.Messages[len(r.session.Messages)-1].Content
+		}
+		f, err := os.CreateTemp("", "fenc-editor-*.md")
+		if err != nil {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+			break
+		}
+		name := f.Name()
+		_, _ = f.WriteString(seed)
+		_ = f.Close()
+		cmd := exec.Command(editor, name)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.out, r.errOut
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+			_ = os.Remove(name)
+			break
+		}
+		data, _ := os.ReadFile(name)
+		_ = os.Remove(name)
+		if text := strings.TrimSpace(string(data)); text != "" {
+			r.chat(text)
+		}
+
+	case "btw":
+		if arg == "" {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "usage: /btw <question>")
+			break
+		}
+		if r.llm == nil || r.llm.BaseURL == "" || r.llm.APIKey == "" {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "LLM not configured")
+			break
+		}
+		msgs := []Message{{Role: "system", Content: "Answer briefly using only the conversation context given. Do not modify files."}}
+		msgs = append(msgs, append([]Message{}, r.session.Messages...)...)
+		msgs = append(msgs, Message{Role: "user", Content: arg})
+		res, err := r.llm.ChatStream(context.Background(), msgs, nil, nil)
+		if err != nil {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, err)
+		} else {
+			fmt.Fprintf(r.out, "%sbtw%s  %s\n", cyan, reset, res.Content)
+			fmt.Fprintln(r.out, dim+"(side question — not added to the session)"+reset)
+		}
+
+	case "reload":
+		r.todos = NewTodoStore(r.root)
+		if llm, err := llmFromEnv(); err == nil {
+			r.llm = llm
+			r.provider, r.model = llm.Provider, llm.Model
+		}
+		fmt.Fprintln(r.out, green+"reloaded"+reset, dim+"(env, provider, model, todos)"+reset)
+
+	case "mcps":
+		fmt.Fprintf(r.out, "%smcp client%s  %s%s%s\n", dim, reset, cyan, "host-go/mcp.go (stdio JSON-RPC 2.0)", reset)
+		fmt.Fprintf(r.out, "%smcp server%s  %s%s%s\n", dim, reset, cyan, "fenc mcp (FENC_YES=1 enables apply_patch/exec_cmd)", reset)
+
+	case "agent":
+		roles := map[string]string{"build": "", "review": roleReview, "plan": rolePlan, "explain": roleExplain}
+		if arg == "" {
+			names := []string{"build", "review", "plan", "explain"}
+			for _, n := range names {
+				mark := " "
+				if n == r.agentRole {
+					mark = amber + "❯" + reset
+				}
+				fmt.Fprintf(r.out, "  %s %s\n", mark, n)
+			}
+			break
+		}
+		prompt, ok := roles[arg]
+		if !ok {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown agent role:", arg)
+			break
+		}
+		r.agentRole = arg
+		if prompt == "" {
+			prompt = systemPrompt()
+		}
+		r.system = prompt
+		fmt.Fprintf(r.out, "%sagent%s  %s%s%s\n", dim, reset, green, r.agentRole, reset)
+
 	case "clear":
 		fmt.Fprint(r.out, "\x1b[2J\x1b[H")
 
@@ -293,6 +462,9 @@ func (r *repl) handle(line string) int {
 		} else {
 			r.root = arg
 			r.todos = NewTodoStore(r.root)
+			r.sessions = NewSessionStore(r.root)
+			r.session = r.sessions.Create(r.root)
+			r.undoStack, r.redoStack = nil, nil
 			r.provider = detectProvider().Name
 			fmt.Fprintf(r.out, "%sroot%s  %s%s%s\n", dim, reset, green, r.root, reset)
 		}
@@ -501,12 +673,16 @@ func (r *repl) chat(prompt string) int {
 		fmt.Fprintln(r.errOut, red+"error:"+reset, "LLM not configured — set FENC_LLM_BASE_URL + FENC_LLM_API_KEY")
 		return 1
 	}
+	r.undoStack = append(r.undoStack, append([]Message{}, r.session.Messages...))
+	r.redoStack = nil
 	ag := &Agent{
 		LLM:     r.llm,
 		Root:    r.root,
 		WorkDir: r.root,
 		Confirm: r.confirm,
 		Todos:   r.todos,
+		History: r.session.Messages,
+		System:  r.system,
 		OnStep: func(step string) {
 			fmt.Fprintf(r.out, "\n%s→%s %s\n", dim, reset, step)
 		},
@@ -518,6 +694,12 @@ func (r *repl) chat(prompt string) int {
 	}
 	fmt.Fprintln(r.out)
 	fmt.Fprintf(r.out, "%s%s%s\n", bold, answer, reset)
+	r.session.Messages = append(r.session.Messages,
+		Message{Role: "user", Content: prompt},
+		Message{Role: "assistant", Content: answer})
+	if err := r.sessions.Save(r.session); err != nil {
+		fmt.Fprintln(r.errOut, dim+"session not saved:"+reset, err)
+	}
 	return 0
 }
 
@@ -539,6 +721,16 @@ func (r *repl) printHelp() {
 
   <text>              send prompt to the agent (ReAct loop)
   /run <prompt>       same as plain text
+  /new                start a new session
+  /sessions           list saved sessions
+  /resume <id>        resume a session
+  /undo /redo         revert/restore the last conversation turn (not file edits)
+  /export [path]      export the current session as JSON
+  /btw <question>     side question using session context (not saved)
+  /editor [text]      edit a prompt in $VISUAL/$EDITOR and send it
+  /agent [role]       build | review | plan | explain
+  /reload             reload env, provider, model, todos
+  /mcps               show MCP client + server
   /todos              show AI todo list (<root>/.fenc/todos.json)
   /tools              show starting tools + confirmation policy
   /status             root, model, confirmation, tool/todo counts
@@ -559,3 +751,10 @@ func (r *repl) printHelp() {
   ↑/↓ history   ←/→ cursor   Ctrl+C cancel   Ctrl+D exit
 `)
 }
+
+// Built-in agent roles (system prompt overrides, /agent).
+const (
+	roleReview  = "You are a code reviewer. Inspect code and diffs, identify concrete bugs, risks and edge cases. Do not edit files unless explicitly asked. Report findings with file:line references."
+	rolePlan    = "You are a planning agent. Break the user's goal into ordered steps, note risks and dependencies, and update the todo list with update_todos. Do not edit files."
+	roleExplain = "You are a code explainer. Read the codebase with search_symbol, then explain clearly with concrete references. Do not edit files."
+)

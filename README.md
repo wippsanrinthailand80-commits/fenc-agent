@@ -77,10 +77,18 @@ Plain text runs the agent.  /help for commands.  Ctrl+C cancels.
 ```
 
 Plain text is sent to the ReAct agent; tokens stream back as they arrive.
-Slash commands: `/help`, `/run <prompt>`, `/search <regex>`, `/exec <cmd>`,
-`/stream <cmd>`, `/patch <file> [diff-file]`, `/todos`, `/tools`, `/status`,
-`/history`, `/root [dir]`, `/model [id]`, `/yes on|off`, `/clear`, `/version`,
-`/exit`. Four starting tools are ready: `search_symbol`, `apply_patch`,
+Slash commands (OpenCode-style essentials):
+
+- Session: `/new`, `/sessions`, `/resume <id>`, `/export [path]`, `/undo`, `/redo`
+- Models & agents: `/models [provider]`, `/provider [name]`, `/agent [role]` (`build`, `review`, `plan`, `explain`)
+- Context: `/btw <question>` (side question, not saved), `/editor [text]` (uses `$VISUAL`/`$EDITOR`)
+- Tools: `/tools`, `/todos`, `/mcps`, `/reload`
+- Work: `/run <prompt>`, `/search <regex>`, `/exec <cmd>`, `/stream <cmd>`, `/patch <file> [diff-file]`
+- State: `/status`, `/history`, `/root [dir]`, `/model [id]`, `/yes on|off`, `/clear`, `/version`, `/exit`
+
+Sessions persist at `<root>/.fenc/sessions/<id>.json`. `/undo`/`/redo` revert
+conversation turns only — **file edits are not reverted**. `/btw` uses the
+session as context but never writes to it. Four starting tools are ready: `search_symbol`, `apply_patch`,
 `exec_cmd`, `update_todos`. The agent maintains an **AI todo list** with
 `update_todos`; view it with `/todos` (persisted at `<root>/.fenc/todos.json`). Use `↑/↓` for history,
 `←/→` to edit, `Ctrl+C` to cancel, `Ctrl+D` to exit. Risky tools ask
