@@ -25,7 +25,7 @@ Current version: **0.2.0** (see [`AGENTS.md`](AGENTS.md) for the FenC v0.1/v0.2 
 | `fenc/` (`fenc-gen`) | Go | Parses `.fenc` IDL and generates the C11 header `fenc_agent.h` plus Rust `#[repr(C)]`/`extern "C"` and Zig `extern struct`/`export fn` glue |
 | `engine-rust/` (`CodeEngine`) | Rust (cdylib) | Ignore-aware regex symbol/text search and safe unified-diff patching (context is validated before writing, returns a diff preview). Panics are caught before crossing FFI |
 | `sandbox-zig/` (`SandboxRunner`, `SandboxStream`) | Zig (shared lib) | Runs shell commands in their own process group with a strict timeout and stdout/stderr capture. Supports line-by-line streaming through a `fenc_line_cb` callback (v0.2) |
-| `host-go/` | Go | The `fenc` CLI: cgo bridge, streaming LLM client (SSE + tool calling), ReAct loop with a confirmation gate, and a minimal MCP client |
+| `host-go/` | Go | The `fenc` CLI: cgo bridge, streaming LLM client (SSE + tool calling), ReAct loop with a confirmation gate, and a minimal MCP client and MCP server (`fenc mcp`) |
 | `orchestrator/` | Elixir | Phase 5: background multi-agent tasks via a Port (no NIF) |
 
 `generated/` is produced by `make gen`. **Do not edit it by hand**: change
@@ -59,6 +59,7 @@ fenc exec '<cmd>' [timeout_ms]    # run a command with a timeout (Zig), default 
 fenc stream '<cmd>' [timeout_ms]  # same, but print output line by line in real time
 fenc patch <file> [diff-file]     # apply a unified diff (reads stdin if no diff-file)
 fenc run '<prompt>'               # ReAct agent loop (needs LLM env vars, see below)
+fenc mcp                          # run as an MCP server over stdio (see below)
 fenc install [dir]                # copy this binary to dir/fenc (default ~/.local/bin)
 fenc version
 ```
@@ -71,7 +72,7 @@ fenc version
 | `FENC_LLM_BASE_URL` | OpenAI-compatible base URL (falls back to `OPENAI_BASE_URL`) | required for `run` |
 | `FENC_LLM_API_KEY` | API key (falls back to `OPENAI_API_KEY`) | required for `run` |
 | `FENC_MODEL` | Model id | `gpt-4o-mini` |
-| `FENC_YES=1` | Auto-confirm risky tool calls | off |
+| `FENC_YES=1` | Auto-confirm risky tool calls. For `fenc mcp`: also offer `apply_patch` and `exec_cmd` | off |
 
 ### How `fenc run` works
 
@@ -88,6 +89,30 @@ a tool call. Tools exposed to the model:
 Before `apply_patch` or `exec_cmd` runs, the CLI asks `Allow tool(args)? [y/N]`.
 Anything other than `y`/`yes` aborts that call and nothing is executed.
 `FENC_YES=1` skips the prompt, so use it only in environments you trust.
+
+### Use FenC as an MCP server
+
+`fenc mcp` speaks MCP (JSON-RPC 2.0, newline-delimited, stdio transport), so
+any MCP client (Claude Desktop, Cursor, ...) can use FenC's tools directly.
+Example client config:
+
+```json
+{
+  "mcpServers": {
+    "fenc": {
+      "command": "fenc",
+      "args": ["mcp"],
+      "env": { "FENC_ROOT": "/path/to/your/project" }
+    }
+  }
+}
+```
+
+By default only the read-only `search_symbol` tool is offered. Because the
+protocol owns stdin/stdout, the server cannot ask you for confirmation, so
+`apply_patch` and `exec_cmd` are listed and callable only when the server is
+started with `FENC_YES=1` (add it to `env` above). Without it, calling them
+returns an error. Logs go to stderr.
 
 ## Build & test
 
@@ -111,6 +136,7 @@ The full rules are in [`AGENTS.md`](AGENTS.md). In short:
 ## Project status
 
 - Implemented: FenC codegen, Rust engine, Zig runner (with line streaming), Go host with streaming LLM, ReAct loop, confirmation gate.
+- MCP server: `fenc mcp` (`host-go/mcp_server.go`) exposes the FenC tools to MCP clients.
 - The MCP client in `host-go/mcp.go` (stdio, JSON-RPC 2.0) is a library only for now. It is not yet exposed through the `fenc` CLI or offered to the model as a tool.
 - `orchestrator/` (Elixir) is Phase 5.
 
