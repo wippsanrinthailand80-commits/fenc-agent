@@ -28,23 +28,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.Stdin))
 }
 
-// llmFromEnv reads LLM config from the environment (used by `fenc run` and
-// the interactive shell).
-func llmFromEnv() (*LLMClient, error) {
-	base := os.Getenv("FENC_LLM_BASE_URL")
-	if base == "" {
-		base = os.Getenv("OPENAI_BASE_URL")
-	}
-	key := os.Getenv("FENC_LLM_API_KEY")
-	if key == "" {
-		key = os.Getenv("OPENAI_API_KEY")
-	}
-	if base == "" || key == "" {
-		return nil, fmt.Errorf("set FENC_LLM_BASE_URL + FENC_LLM_API_KEY (or OPENAI_BASE_URL + OPENAI_API_KEY)")
-	}
-	return &LLMClient{BaseURL: base, APIKey: key, Model: envOr("FENC_MODEL", "gpt-4o-mini")}, nil
-}
-
 func run(args []string, out, errOut io.Writer, in io.Reader) int {
 	if len(args) == 0 {
 		usage(out)

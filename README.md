@@ -91,9 +91,16 @@ Slash commands: `/help`, `/run <prompt>`, `/search <regex>`, `/exec <cmd>`,
 | Variable | Meaning | Default |
 |---|---|---|
 | `FENC_ROOT` | Workspace root | `.` |
-| `FENC_LLM_BASE_URL` | OpenAI-compatible base URL (falls back to `OPENAI_BASE_URL`) | required for `run` |
-| `FENC_LLM_API_KEY` | API key (falls back to `OPENAI_API_KEY`) | required for `run` |
-| `FENC_MODEL` | Model id | `gpt-4o-mini` |
+| `FENC_PROVIDER` | Provider: `openai`, `anthropic`, `gemini`, `openrouter`, `groq`, `deepseek`, `mistral`, `together`, `ollama`, `lmstudio` | auto-detected from key env |
+| `FENC_APIKEY` / `FENC_LLM_API_KEY` | Provider-agnostic API key override | provider env below |
+| `FENC_BASEURL` / `FENC_LLM_BASE_URL` | Base URL override | provider preset |
+| `FENC_MODEL` | Model id | provider default |
+
+Provider-specific key env vars: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `OPENROUTER_API_KEY`, `GROQ_API_KEY`,
+`DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `TOGETHER_API_KEY`. Ollama and LM Studio
+are local and need no key. Inside the shell use `/provider <name>` to switch
+and `/models <provider>` to list models; `/status` shows the active pair.
 | `FENC_YES=1` | Auto-confirm risky tool calls. For `fenc mcp`: also offer `apply_patch` and `exec_cmd` | off |
 
 ### How `fenc run` works

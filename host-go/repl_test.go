@@ -49,6 +49,8 @@ func TestREPLLoopCommands(t *testing.T) {
 		"/help",
 		"/todos",
 		"/tools",
+		"/provider",
+		"/models",
 		"/status",
 		"/history",
 		"/bogus",
@@ -60,7 +62,7 @@ func TestREPLLoopCommands(t *testing.T) {
 		t.Fatalf("loop code=%d err=%s", code, errOut.String())
 	}
 	s := out.String()
-	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "bye"} {
+	for _, want := range []string{"fenc 0.2.0", "/search", "/todos", "/tools", "/provider", "/models", "/status", "/history", "search_symbol", "update_todos", "(no todos)", "openai", "anthropic", "gemini", "bye"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q in output:\n%s", want, s)
 		}

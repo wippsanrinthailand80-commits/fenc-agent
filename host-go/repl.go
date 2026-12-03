@@ -188,6 +188,7 @@ type repl struct {
 	lines       lineSource
 	root        string
 	model       string
+	provider    string
 	yes         bool
 	history     []string
 	llm         *LLMClient
@@ -197,6 +198,7 @@ type repl struct {
 func newREPL(out, errOut io.Writer, in *os.File) *repl {
 	r := &repl{out: out, errOut: errOut, root: envOr("FENC_ROOT", "."), model: envOr("FENC_MODEL", "gpt-4o-mini")}
 	r.todos = NewTodoStore(r.root)
+	r.provider = detectProvider().Name
 	fd := int(in.Fd())
 	if term.IsTerminal(fd) {
 		r.lines = &ttyLines{out: out, fd: fd, history: &r.history}
@@ -208,7 +210,11 @@ func newREPL(out, errOut io.Writer, in *os.File) *repl {
 
 func replMain() int {
 	r := newREPL(os.Stdout, os.Stderr, os.Stdin)
-	r.llm, _ = llmFromEnv()
+	if llm, err := llmFromEnv(); err == nil {
+		r.llm = llm
+		r.provider = llm.Provider
+		r.model = llm.Model
+	}
 	return r.loop()
 }
 
@@ -221,7 +227,8 @@ func (r *repl) rule() {
 }
 
 func (r *repl) loop() int {
-	fmt.Fprintf(r.out, "%sfenc %s%s  %s·%s %s\n", bold, version, reset, dim, reset, r.root)
+	fmt.Fprintf(r.out, "%sfenc %s%s  %s·%s %s  %s·%s %s/%s%s\n",
+		bold, version, reset, dim, reset, r.root, dim, reset, r.provider, r.model, reset)
 	fmt.Fprintf(r.out, "%sPlain text runs the agent.  %d tools ready — /tools, /todos, /help.  Ctrl+C cancels.%s\n", dim, 4, reset)
 	r.rule()
 
@@ -286,6 +293,7 @@ func (r *repl) handle(line string) int {
 		} else {
 			r.root = arg
 			r.todos = NewTodoStore(r.root)
+			r.provider = detectProvider().Name
 			fmt.Fprintf(r.out, "%sroot%s  %s%s%s\n", dim, reset, green, r.root, reset)
 		}
 
@@ -299,6 +307,57 @@ func (r *repl) handle(line string) int {
 			fmt.Fprintf(r.out, "%sconfirmation%s  %v\n", dim, reset, !r.yes)
 		default:
 			fmt.Fprintln(r.errOut, red+"error:"+reset, "usage: /yes on|off")
+		}
+
+	case "provider":
+		if arg == "" {
+			fmt.Fprintf(r.out, "%sprovider%s  %s  (%s)\n", dim, reset, r.provider, strings.Join(providerNames(), ", "))
+			break
+		}
+		p, ok := findProvider(arg)
+		if !ok {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown provider:", arg, "— see /provider")
+			break
+		}
+		key := keyOverride()
+		if key == "" && p.EnvKey != "" {
+			key = os.Getenv(p.EnvKey)
+		}
+		if key == "" && p.EnvKey == "GEMINI_API_KEY" {
+			key = os.Getenv("GOOGLE_API_KEY")
+		}
+		if key == "" && !p.NoKey {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "set", p.EnvKey, "before switching to", p.Name)
+			break
+		}
+		base := baseOverride()
+		if base == "" {
+			base = p.BaseURL
+		}
+		r.provider, r.model = p.Name, p.DefaultModel
+		if r.llm != nil {
+			r.llm.Provider, r.llm.Protocol = p.Name, p.Protocol
+			r.llm.BaseURL, r.llm.APIKey, r.llm.Model = base, key, p.DefaultModel
+		}
+		fmt.Fprintf(r.out, "%sprovider%s  %s%s%s  %smodel%s %s\n", dim, reset, green, r.provider, reset, dim, reset, r.model)
+
+	case "models":
+		name := arg
+		if name == "" {
+			name = r.provider
+		}
+		p, ok := findProvider(name)
+		if !ok {
+			fmt.Fprintln(r.errOut, red+"error:"+reset, "unknown provider:", name)
+			break
+		}
+		fmt.Fprintf(r.out, "%s%s%s %s(%s)%s\n", bold, p.DisplayName, reset, dim, p.Protocol, reset)
+		for _, m := range p.Models {
+			mark := " "
+			if m == r.model && name == r.provider {
+				mark = amber + "❯" + reset
+			}
+			fmt.Fprintf(r.out, "  %s %s\n", mark, m)
 		}
 
 	case "model":
@@ -349,6 +408,7 @@ func (r *repl) handle(line string) int {
 			confirm = "off (auto-confirm)"
 		}
 		fmt.Fprintf(r.out, "%sroot%s      %s\n", dim, reset, r.root)
+		fmt.Fprintf(r.out, "%sprovider%s  %s\n", dim, reset, r.provider)
 		fmt.Fprintf(r.out, "%smodel%s     %s\n", dim, reset, r.model)
 		fmt.Fprintf(r.out, "%sconfirm%s   %s\n", dim, reset, confirm)
 		fmt.Fprintf(r.out, "%stools%s     %d\n", dim, reset, 4)
@@ -487,6 +547,8 @@ func (r *repl) printHelp() {
   /exec <cmd>         sandboxed command, 30s timeout (Zig)
   /stream <cmd>       same, printed line by line in real time
   /patch <file> [df]  apply unified diff; reads stdin if [df] omitted
+  /provider [name]    switch/list LLM provider (openai, anthropic, gemini, ...)
+  /models [provider]  list models for a provider
   /root [dir]         show or change workspace root
   /model [id]         show or change LLM model
   /yes on|off         auto-confirm risky tools (careful)
